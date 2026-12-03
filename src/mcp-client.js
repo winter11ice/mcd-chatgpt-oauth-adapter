@@ -1,3 +1,4 @@
+
 "use strict";
 
 const {
@@ -5,7 +6,7 @@ const {
   StreamableHTTPClientTransport
 } = require("@modelcontextprotocol/client");
 
-async function listMcdTools(config) {
+async function withMcdClient(config, callback) {
   if (!config || !config.mcdMcpToken) {
     throw new Error("MCD_MCP_TOKEN is not configured");
   }
@@ -14,12 +15,11 @@ async function listMcdTools(config) {
     config.mcdMcpUrl || "https://mcp.mcd.cn"
   );
 
-  if (serverUrl.protocol !== "https:") {
-    throw new Error("MCP server must use HTTPS");
-  }
-
-  if (serverUrl.hostname !== "mcp.mcd.cn") {
-    throw new Error("Unexpected MCP server hostname");
+  if (
+    serverUrl.protocol !== "https:" ||
+    serverUrl.hostname !== "mcp.mcd.cn"
+  ) {
+    throw new Error("Unexpected MCP server URL");
   }
 
   const client = new Client({
@@ -40,7 +40,20 @@ async function listMcdTools(config) {
 
   try {
     await client.connect(transport);
+    return await callback(client);
+  } finally {
+    try {
+      await transport.terminateSession();
+    } catch {
+      // Session termination may not be supported.
+    }
 
+    await client.close();
+  }
+}
+
+async function listMcdTools(config) {
+  return withMcdClient(config, async (client) => {
     const result = await client.listTools();
 
     return result.tools.map((tool) => ({
@@ -48,17 +61,25 @@ async function listMcdTools(config) {
       description: tool.description || "",
       inputSchema: tool.inputSchema || {}
     }));
-  } finally {
-    try {
-      await transport.terminateSession();
-    } catch {
-      // Some MCP servers do not support session termination.
+  });
+}
+
+async function callMcdTool(config, name, args) {
+  return withMcdClient(config, async (client) => {
+    const result = await client.callTool({
+      name,
+      arguments: args
+    });
+
+    if (result.isError) {
+      throw new Error("The upstream MCP tool returned an error");
     }
 
-    await client.close();
-  }
+    return result;
+  });
 }
 
 module.exports = {
-  listMcdTools
+  listMcdTools,
+  callMcdTool
 };
