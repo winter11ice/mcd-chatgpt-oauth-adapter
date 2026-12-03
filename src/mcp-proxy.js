@@ -1,4 +1,7 @@
+
 "use strict";
+
+const { callMcdTool } = require("./mcp-client");
 
 const READ_ONLY_TOOLS = new Set([
   "list-nutrition-foods",
@@ -16,8 +19,11 @@ function isPlainObject(value) {
   );
 }
 
-async function callReadOnlyTool(client, name, args = {}) {
-  if (typeof name !== "string" || !READ_ONLY_TOOLS.has(name)) {
+async function callReadOnlyTool(config, name, args = {}) {
+  if (
+    typeof name !== "string" ||
+    !READ_ONLY_TOOLS.has(name)
+  ) {
     throw new Error("Tool is not allowed");
   }
 
@@ -25,16 +31,7 @@ async function callReadOnlyTool(client, name, args = {}) {
     throw new Error("Tool arguments must be a plain object");
   }
 
-  const result = await client.callTool({
-    name,
-    arguments: args
-  });
-
-  if (result.isError) {
-    throw new Error("The upstream MCP tool returned an error");
-  }
-
-  return result;
+  return callMcdTool(config, name, args);
 }
 
 function getAllowedTools() {
