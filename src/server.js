@@ -194,7 +194,6 @@ const mcpHandler = createMcpHandler(
 
 const mcpNodeHandler = toNodeHandler(mcpHandler);
 
-// MCP endpoint remains private behind admin login.
 app.all("/mcp", requireAuth, (req, res) => {
   void mcpNodeHandler(req, res, req.body);
 });
@@ -242,6 +241,10 @@ pre {
 
 <button id="test-time" type="button">
   測試 now-time-info
+</button>
+
+<button id="test-nutrition" type="button">
+  測試 list-nutrition-foods
 </button>
 
 <pre id="result">請選擇一項測試</pre>
@@ -295,6 +298,20 @@ document
       method: "tools/call",
       params: {
         name: "now-time-info",
+        arguments: {}
+      }
+    });
+  });
+
+document
+  .getElementById("test-nutrition")
+  .addEventListener("click", function () {
+    runTest(this, {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "list-nutrition-foods",
         arguments: {}
       }
     });
