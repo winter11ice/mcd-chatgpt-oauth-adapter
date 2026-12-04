@@ -13,7 +13,9 @@
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",
     "@node-oauth/oauth2-server": "^5.3.1",
+    "connect-pg-simple": "^10.0.0",
     "express": "^4.21.2",
+    "express-session": "^1.19.0",
     "pg": "^8.16.3"
   }
 }
