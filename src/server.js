@@ -3,10 +3,14 @@
 const express = require("express");
 const session = require("express-session");
 const PgSession = require("connect-pg-simple")(session);
+const { createMcpHandler, McpServer } =
+  require("@modelcontextprotocol/server");
+const { toNodeHandler } = require("@modelcontextprotocol/node");
+const z = require("zod/v4");
 
 const { loadConfig } = require("./config");
 const { listMcdTools } = require("./mcp-client");
-const { getAllowedTools } = require("./mcp-proxy");
+const { callReadOnlyTool, getAllowedTools } = require("./mcp-proxy");
 const { initDatabase, pool } = require("./db");
 const { createLoginRouter, requireAuth } = require("./auth");
 
@@ -44,7 +48,6 @@ app.use(session({
   }
 }));
 
-// Login rate limit: maximum 5 POST attempts per IP per 10 minutes.
 const loginAttempts = new Map();
 
 app.use("/auth/login", (req, res, next) => {
@@ -124,7 +127,7 @@ pre {
 </head>
 <body>
 <h2>麥當勞 MCP 唯讀連線測試</h2>
-<p>管理登入成功。按下按鈕取得四個唯讀工具及完整參數格式。</p>
+<p>管理登入成功。按下按鈕讀取四個唯讀工具及參數格式。</p>
 <button id="testButton" type="button">測試連線並讀取 Schema</button>
 <pre id="result">尚未測試</pre>
 
@@ -162,8 +165,7 @@ document.getElementById("testButton").addEventListener("click", async () => {
         );
       }).join("\\n\\n--------------------------------\\n\\n");
   } catch {
-    result.textContent =
-      "測試發生錯誤，請查看 Render Logs。";
+    result.textContent = "測試發生錯誤，請查看 Render Logs。";
   } finally {
     button.disabled = false;
   }
@@ -204,23 +206,97 @@ app.post("/admin/mcp-tools", requireAuth, async (_req, res) => {
   }
 });
 
+// MCP tool definitions: four read-only tools only.
+function createMcpServer() {
+  const server = new McpServer({
+    name: "mcd-chatgpt-oauth-adapter",
+    version: "1.0.0"
+  });
+
+  server.registerTool(
+    "campaign-calendar",
+    {
+      description:
+        "查詢麥當勞中國活動日曆。此工具僅供查詢活動資訊。",
+      inputSchema: z.object({
+        specifiedDate: z.string().optional()
+      })
+    },
+    async (args) => {
+      return callReadOnlyTool(
+        loadConfig(),
+        "campaign-calendar",
+        args
+      );
+    }
+  );
+
+  server.registerTool(
+    "list-nutrition-foods",
+    {
+      description:
+        "查詢麥當勞常見餐品的營養成分資料。",
+      inputSchema: z.object({})
+    },
+    async () => {
+      return callReadOnlyTool(
+        loadConfig(),
+        "list-nutrition-foods",
+        {}
+      );
+    }
+  );
+
+  server.registerTool(
+    "now-time-info",
+    {
+      description:
+        "查詢目前伺服器時間及日期資訊。",
+      inputSchema: z.object({})
+    },
+    async () => {
+      return callReadOnlyTool(
+        loadConfig(),
+        "now-time-info",
+        {}
+      );
+    }
+  );
+
+  server.registerTool(
+    "query-mall-products",
+    {
+      description:
+        "唯讀查詢麥當勞積分商城商品列表，不執行兌換或購買。",
+      inputSchema: z.object({
+        catRuleIds: z.string().optional()
+      })
+    },
+    async (args) => {
+      return callReadOnlyTool(
+        loadConfig(),
+        "query-mall-products",
+        args
+      );
+    }
+  );
+
+  return server;
+}
+
+const mcpHandler = createMcpHandler(() => createMcpServer());
+const mcpNodeHandler = toNodeHandler(mcpHandler);
+
+// Keep this endpoint behind the existing admin login.
+// Pass req.body because express.json() has already read the request stream.
+app.all("/mcp", requireAuth, (req, res) => {
+  void mcpNodeHandler(req, res, req.body);
+});
+
 async function start() {
   await initDatabase();
 
-  try {
-    const sdk = await import("@modelcontextprotocol/server");
-
-    console.log(
-      "MCP_SDK_CHECK",
-      JSON.stringify({
-        McpServer: typeof sdk.McpServer === "function",
-        createMcpHandler:
-          typeof sdk.createMcpHandler === "function"
-      })
-    );
-  } catch (error) {
-    console.error("MCP_SDK_CHECK_FAILED:", error.message);
-  }
+  console.log("MCP_TOOLS_REGISTERED", getAllowedTools());
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server listening on port ${PORT}`);
