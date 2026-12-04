@@ -247,6 +247,10 @@ pre {
   測試 list-nutrition-foods
 </button>
 
+<button id="test-campaign" type="button">
+  測試 campaign-calendar
+</button>
+
 <pre id="result">請選擇一項測試</pre>
 
 <script>
@@ -312,6 +316,20 @@ document
       method: "tools/call",
       params: {
         name: "list-nutrition-foods",
+        arguments: {}
+      }
+    });
+  });
+
+document
+  .getElementById("test-campaign")
+  .addEventListener("click", function () {
+    runTest(this, {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "campaign-calendar",
         arguments: {}
       }
     });
