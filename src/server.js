@@ -222,6 +222,9 @@ button {
   padding: 14px;
   font-size: 16px;
 }
+button:disabled {
+  opacity: 0.5;
+}
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -249,6 +252,10 @@ pre {
 
 <button id="test-campaign" type="button">
   測試 campaign-calendar
+</button>
+
+<button id="test-products" type="button">
+  測試 query-mall-products
 </button>
 
 <pre id="result">請選擇一項測試</pre>
@@ -330,6 +337,20 @@ document
       method: "tools/call",
       params: {
         name: "campaign-calendar",
+        arguments: {}
+      }
+    });
+  });
+
+document
+  .getElementById("test-products")
+  .addEventListener("click", function () {
+    runTest(this, {
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: {
+        name: "query-mall-products",
         arguments: {}
       }
     });
