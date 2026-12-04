@@ -6,6 +6,7 @@ const PgSession = require("connect-pg-simple")(session);
 
 const { loadConfig } = require("./config");
 const { listMcdTools } = require("./mcp-client");
+const { getAllowedTools } = require("./mcp-proxy");
 const { initDatabase, pool } = require("./db");
 const { createLoginRouter, requireAuth } = require("./auth");
 
