@@ -1,4 +1,3 @@
-
 "use strict";
 
 const express = require("express");
@@ -76,6 +75,7 @@ app.use("/auth/login", (req, res, next) => {
 app.use("/auth", createLoginRouter());
 
 app.get("/healthz", (_req, res) => {
+  res.set("Cache-Control", "no-store");
   res.json({
     status: "ok",
     service: "mcd-chatgpt-oauth-adapter",
@@ -100,14 +100,33 @@ app.get("/admin/test", requireAuth, (_req, res) => {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MCP 唯讀連線測試</title>
+<style>
+body {
+  font-family: sans-serif;
+  max-width: 760px;
+  margin: 32px auto;
+  padding: 16px;
+  line-height: 1.6;
+}
+button {
+  padding: 12px 20px;
+  font-size: 16px;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f3f3f3;
+  padding: 14px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+</style>
 </head>
-<body style="font-family:sans-serif;max-width:600px;margin:40px auto;padding:16px;">
+<body>
 <h2>麥當勞 MCP 唯讀連線測試</h2>
-<p>管理登入成功。按下按鈕即可測試唯讀連線。</p>
-<button id="testButton" type="button" style="padding:12px 20px;">
-測試連線
-</button>
-<pre id="result" style="white-space:pre-wrap;overflow-wrap:anywhere;"></pre>
+<p>管理登入成功。按下按鈕取得四個唯讀工具及完整參數格式。</p>
+<button id="testButton" type="button">測試連線並讀取 Schema</button>
+<pre id="result">尚未測試</pre>
 
 <script>
 document.getElementById("testButton").addEventListener("click", async () => {
@@ -134,13 +153,17 @@ document.getElementById("testButton").addEventListener("click", async () => {
 
     result.textContent =
       "連線成功！\\n工具數量：" + data.toolCount +
-      "\\n\\n" + data.tools.map((tool) =>
-        tool.name +
-        (tool.description ? "\\n" + tool.description : "")
-      ).join("\\n\\n");
+      "\\n\\n" + data.tools.map((tool) => {
+        return (
+          "工具名稱：" + tool.name +
+          "\\n說明：" + (tool.description || "無") +
+          "\\n參數 Schema：\\n" +
+          JSON.stringify(tool.inputSchema || {}, null, 2)
+        );
+      }).join("\\n\\n--------------------------------\\n\\n");
   } catch {
     result.textContent =
-      "連線測試發生錯誤，請查看 Render Logs。";
+      "測試發生錯誤，請查看 Render Logs。";
   } finally {
     button.disabled = false;
   }
