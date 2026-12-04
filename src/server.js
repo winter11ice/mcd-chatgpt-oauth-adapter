@@ -1,3 +1,4 @@
+
 "use strict";
 
 const express = require("express");
@@ -18,7 +19,10 @@ app.set("trust proxy", 1);
 
 app.use(express.json({ limit: "2kb" }));
 
-if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
+if (
+  !process.env.SESSION_SECRET ||
+  process.env.SESSION_SECRET.length < 32
+) {
   throw new Error("SESSION_SECRET must be at least 32 characters.");
 }
 
@@ -52,11 +56,16 @@ app.use("/auth/login", (req, res, next) => {
   let record = loginAttempts.get(ip);
 
   if (!record || now > record.resetAt) {
-    record = { count: 0, resetAt: now + 10 * 60 * 1000 };
+    record = {
+      count: 0,
+      resetAt: now + 10 * 60 * 1000
+    };
   }
 
   if (record.count >= 5) {
-    return res.status(429).send("Too many login attempts. Try again later.");
+    return res.status(429).send(
+      "Too many login attempts. Try again later."
+    );
   }
 
   record.count += 1;
@@ -118,17 +127,20 @@ document.getElementById("testButton").addEventListener("click", async () => {
     const data = await response.json();
 
     if (!response.ok) {
-      result.textContent = "測試未成功：" + (data.error || "請稍後再試");
+      result.textContent =
+        "測試未成功：" + (data.error || "請稍後再試");
       return;
     }
 
     result.textContent =
       "連線成功！\\n工具數量：" + data.toolCount +
       "\\n\\n" + data.tools.map((tool) =>
-        tool.name + (tool.description ? "\\n" + tool.description : "")
+        tool.name +
+        (tool.description ? "\\n" + tool.description : "")
       ).join("\\n\\n");
   } catch {
-    result.textContent = "連線測試發生錯誤，請查看 Render Logs。";
+    result.textContent =
+      "連線測試發生錯誤，請查看 Render Logs。";
   } finally {
     button.disabled = false;
   }
@@ -168,30 +180,6 @@ app.post("/admin/mcp-tools", requireAuth, async (_req, res) => {
     });
   }
 });
-  res.set("Cache-Control", "no-store");
-
-  try {
-    const config = loadConfig();
-    const tools = await listMcdTools(config);
-
-    return res.json({
-      status: "ok",
-      upstream: "connected",
-      toolCount: tools.length,
-      tools: tools.map((tool) => ({
-        name: tool.name,
-        description: tool.description || ""
-      }))
-    });
-  } catch (error) {
-    console.error("MCP read-only test failed:", error.message);
-
-    return res.status(502).json({
-      error: "MCP connection failed. Check Render Logs."
-    });
-  }
-});
-
 
 async function start() {
   await initDatabase();
@@ -203,7 +191,8 @@ async function start() {
       "MCP_SDK_CHECK",
       JSON.stringify({
         McpServer: typeof sdk.McpServer === "function",
-        createMcpHandler: typeof sdk.createMcpHandler === "function"
+        createMcpHandler:
+          typeof sdk.createMcpHandler === "function"
       })
     );
   } catch (error) {
@@ -214,12 +203,6 @@ async function start() {
     console.log(`Server listening on port ${PORT}`);
   });
 }
-
-start().catch((error) => {
-  console.error("Server startup failed:", error.message);
-  process.exit(1);
-});
-
 
 start().catch((error) => {
   console.error("Server startup failed:", error.message);
