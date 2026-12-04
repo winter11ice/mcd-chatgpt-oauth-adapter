@@ -143,6 +143,35 @@ app.post("/admin/mcp-tools", requireAuth, async (_req, res) => {
 
   try {
     const config = loadConfig();
+    const allowedNames = new Set(getAllowedTools());
+    const upstreamTools = await listMcdTools(config);
+
+    const tools = upstreamTools
+      .filter((tool) => allowedNames.has(tool.name))
+      .map((tool) => ({
+        name: tool.name,
+        description: tool.description || "",
+        inputSchema: tool.inputSchema || {}
+      }));
+
+    return res.json({
+      status: "ok",
+      upstream: "connected",
+      toolCount: tools.length,
+      tools
+    });
+  } catch (error) {
+    console.error("MCP read-only test failed:", error.message);
+
+    return res.status(502).json({
+      error: "MCP connection failed. Check Render Logs."
+    });
+  }
+});
+  res.set("Cache-Control", "no-store");
+
+  try {
+    const config = loadConfig();
     const tools = await listMcdTools(config);
 
     return res.json({
