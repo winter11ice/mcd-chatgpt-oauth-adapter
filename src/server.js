@@ -4,6 +4,7 @@ const express = require("express");
 const crypto = require("crypto");
 const { loadConfig } = require("./config");
 const { listMcdTools } = require("./mcp-client");
+const { initDatabase } = require("./db");
 
 const app = express();
 app.disable("x-powered-by");
@@ -144,6 +145,15 @@ app.post("/admin/mcp-tools", async (req, res) => {
   }
 });
 
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Server listening on port ${PORT}`);
+async function start() {
+  await initDatabase();
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Server listening on port ${PORT}`);
+  });
+}
+
+start().catch((error) => {
+  console.error("Server startup failed:", error.message);
+  process.exit(1);
 });
