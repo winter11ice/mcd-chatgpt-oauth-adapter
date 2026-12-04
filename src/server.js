@@ -19,13 +19,9 @@ const PORT = process.env.PORT || 3000;
 
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
-
 app.use(express.json({ limit: "2kb" }));
 
-if (
-  !process.env.SESSION_SECRET ||
-  process.env.SESSION_SECRET.length < 32
-) {
+if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
   throw new Error("SESSION_SECRET must be at least 32 characters.");
 }
 
@@ -58,16 +54,11 @@ app.use("/auth/login", (req, res, next) => {
   let record = loginAttempts.get(ip);
 
   if (!record || now > record.resetAt) {
-    record = {
-      count: 0,
-      resetAt: now + 10 * 60 * 1000
-    };
+    record = { count: 0, resetAt: now + 10 * 60 * 1000 };
   }
 
   if (record.count >= 5) {
-    return res.status(429).send(
-      "Too many login attempts. Try again later."
-    );
+    return res.status(429).send("Too many login attempts. Try again later.");
   }
 
   record.count += 1;
@@ -89,83 +80,121 @@ app.get("/healthz", (_req, res) => {
 });
 
 app.get("/", (_req, res) => {
-  res.status(200).send(
-    "McDonald's China MCP adapter setup is in progress."
-  );
+  res.send("McDonald's China MCP adapter setup is in progress.");
+});
+
+function createMcpServer() {
+  const server = new McpServer({
+    name: "mcd-chatgpt-oauth-adapter",
+    version: "1.0.0"
+  });
+
+  server.registerTool("campaign-calendar", {
+    description: "查詢麥當勞中國活動日曆。",
+    inputSchema: z.object({
+      specifiedDate: z.string().optional()
+    })
+  }, async (args) => ({
+    content: [{
+      type: "text",
+      text: JSON.stringify(
+        await callReadOnlyTool(loadConfig(), "campaign-calendar", args)
+      )
+    }]
+  }));
+
+  server.registerTool("list-nutrition-foods", {
+    description: "查詢麥當勞餐品營養成分。",
+    inputSchema: z.object({})
+  }, async () => ({
+    content: [{
+      type: "text",
+      text: JSON.stringify(
+        await callReadOnlyTool(loadConfig(), "list-nutrition-foods", {})
+      )
+    }]
+  }));
+
+  server.registerTool("now-time-info", {
+    description: "查詢目前伺服器時間。",
+    inputSchema: z.object({})
+  }, async () => ({
+    content: [{
+      type: "text",
+      text: JSON.stringify(
+        await callReadOnlyTool(loadConfig(), "now-time-info", {})
+      )
+    }]
+  }));
+
+  server.registerTool("query-mall-products", {
+    description: "唯讀查詢麥當勞商城商品列表，不執行購買或兌換。",
+    inputSchema: z.object({
+      catRuleIds: z.string().optional()
+    })
+  }, async (args) => ({
+    content: [{
+      type: "text",
+      text: JSON.stringify(
+        await callReadOnlyTool(loadConfig(), "query-mall-products", args)
+      )
+    }]
+  }));
+
+  return server;
+}
+
+const mcpHandler = createMcpHandler(() => createMcpServer());
+const mcpNodeHandler = toNodeHandler(mcpHandler);
+
+// MCP endpoint remains private behind admin login.
+app.all("/mcp", requireAuth, (req, res) => {
+  void mcpNodeHandler(req, res, req.body);
 });
 
 app.get("/admin/test", requireAuth, (_req, res) => {
   res.set("Cache-Control", "no-store");
-
   res.type("html").send(`<!doctype html>
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MCP 唯讀連線測試</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCP 測試</title>
 <style>
-body {
-  font-family: sans-serif;
-  max-width: 760px;
-  margin: 32px auto;
-  padding: 16px;
-  line-height: 1.6;
-}
-button {
-  padding: 12px 20px;
-  font-size: 16px;
-}
-pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: #f3f3f3;
-  padding: 14px;
-  border-radius: 8px;
-  font-size: 13px;
-}
+body{font-family:sans-serif;max-width:760px;margin:32px auto;padding:16px;line-height:1.6}
+button{padding:12px 20px;font-size:16px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f3f3;padding:14px}
 </style>
 </head>
 <body>
-<h2>麥當勞 MCP 唯讀連線測試</h2>
-<p>管理登入成功。按下按鈕讀取四個唯讀工具及參數格式。</p>
-<button id="testButton" type="button">測試連線並讀取 Schema</button>
+<h2>麥當勞 MCP 唯讀測試</h2>
+<button id="test" type="button">測試 MCP 工具列表</button>
 <pre id="result">尚未測試</pre>
-
 <script>
-document.getElementById("testButton").addEventListener("click", async () => {
-  const result = document.getElementById("result");
-  const button = document.getElementById("testButton");
-
+document.getElementById("test").addEventListener("click", async () => {
+  const output = document.getElementById("result");
+  const button = document.getElementById("test");
   button.disabled = true;
-  result.textContent = "正在測試，請稍候……";
+  output.textContent = "測試中……";
 
   try {
-    const response = await fetch("/admin/mcp-tools", {
+    const response = await fetch("/mcp", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({})
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream"
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list"
+      })
     });
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      result.textContent =
-        "測試未成功：" + (data.error || "請稍後再試");
-      return;
-    }
-
-    result.textContent =
-      "連線成功！\\n工具數量：" + data.toolCount +
-      "\\n\\n" + data.tools.map((tool) => {
-        return (
-          "工具名稱：" + tool.name +
-          "\\n說明：" + (tool.description || "無") +
-          "\\n參數 Schema：\\n" +
-          JSON.stringify(tool.inputSchema || {}, null, 2)
-        );
-      }).join("\\n\\n--------------------------------\\n\\n");
-  } catch {
-    result.textContent = "測試發生錯誤，請查看 Render Logs。";
+    const result = await response.text();
+    output.textContent = "HTTP " + response.status + "\\n\\n" + result;
+  } catch (error) {
+    output.textContent = "測試失敗：" + error.message;
   } finally {
     button.disabled = false;
   }
@@ -179,131 +208,27 @@ app.post("/admin/mcp-tools", requireAuth, async (_req, res) => {
   res.set("Cache-Control", "no-store");
 
   try {
-    const config = loadConfig();
-    const allowedNames = new Set(getAllowedTools());
-    const upstreamTools = await listMcdTools(config);
+    const allowed = new Set(getAllowedTools());
+    const tools = (await listMcdTools(loadConfig()))
+      .filter(tool => allowed.has(tool.name));
 
-    const tools = upstreamTools
-      .filter((tool) => allowedNames.has(tool.name))
-      .map((tool) => ({
-        name: tool.name,
-        description: tool.description || "",
-        inputSchema: tool.inputSchema || {}
-      }));
-
-    return res.json({
-      status: "ok",
-      upstream: "connected",
-      toolCount: tools.length,
-      tools
-    });
+    res.json({ status: "ok", toolCount: tools.length, tools });
   } catch (error) {
-    console.error("MCP read-only test failed:", error.message);
-
-    return res.status(502).json({
-      error: "MCP connection failed. Check Render Logs."
-    });
+    console.error("MCP test failed:", error.message);
+    res.status(502).json({ error: "MCP connection failed. Check Render Logs." });
   }
-});
-
-// MCP tool definitions: four read-only tools only.
-function createMcpServer() {
-  const server = new McpServer({
-    name: "mcd-chatgpt-oauth-adapter",
-    version: "1.0.0"
-  });
-
-  server.registerTool(
-    "campaign-calendar",
-    {
-      description:
-        "查詢麥當勞中國活動日曆。此工具僅供查詢活動資訊。",
-      inputSchema: z.object({
-        specifiedDate: z.string().optional()
-      })
-    },
-    async (args) => {
-      return callReadOnlyTool(
-        loadConfig(),
-        "campaign-calendar",
-        args
-      );
-    }
-  );
-
-  server.registerTool(
-    "list-nutrition-foods",
-    {
-      description:
-        "查詢麥當勞常見餐品的營養成分資料。",
-      inputSchema: z.object({})
-    },
-    async () => {
-      return callReadOnlyTool(
-        loadConfig(),
-        "list-nutrition-foods",
-        {}
-      );
-    }
-  );
-
-  server.registerTool(
-    "now-time-info",
-    {
-      description:
-        "查詢目前伺服器時間及日期資訊。",
-      inputSchema: z.object({})
-    },
-    async () => {
-      return callReadOnlyTool(
-        loadConfig(),
-        "now-time-info",
-        {}
-      );
-    }
-  );
-
-  server.registerTool(
-    "query-mall-products",
-    {
-      description:
-        "唯讀查詢麥當勞積分商城商品列表，不執行兌換或購買。",
-      inputSchema: z.object({
-        catRuleIds: z.string().optional()
-      })
-    },
-    async (args) => {
-      return callReadOnlyTool(
-        loadConfig(),
-        "query-mall-products",
-        args
-      );
-    }
-  );
-
-  return server;
-}
-
-const mcpHandler = createMcpHandler(() => createMcpServer());
-const mcpNodeHandler = toNodeHandler(mcpHandler);
-
-// Keep this endpoint behind the existing admin login.
-// Pass req.body because express.json() has already read the request stream.
-app.all("/mcp", requireAuth, (req, res) => {
-  void mcpNodeHandler(req, res, req.body);
 });
 
 async function start() {
   await initDatabase();
-
   console.log("MCP_TOOLS_REGISTERED", getAllowedTools());
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server listening on port ${PORT}`);
+    console.log("Server listening on port " + PORT);
   });
 }
 
-start().catch((error) => {
+start().catch(error => {
   console.error("Server startup failed:", error.message);
   process.exit(1);
 });
