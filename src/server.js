@@ -162,13 +162,34 @@ app.post("/admin/mcp-tools", requireAuth, async (_req, res) => {
   }
 });
 
+
 async function start() {
   await initDatabase();
+
+  try {
+    const sdk = await import("@modelcontextprotocol/server");
+
+    console.log(
+      "MCP_SDK_CHECK",
+      JSON.stringify({
+        McpServer: typeof sdk.McpServer === "function",
+        createMcpHandler: typeof sdk.createMcpHandler === "function"
+      })
+    );
+  } catch (error) {
+    console.error("MCP_SDK_CHECK_FAILED:", error.message);
+  }
 
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server listening on port ${PORT}`);
   });
 }
+
+start().catch((error) => {
+  console.error("Server startup failed:", error.message);
+  process.exit(1);
+});
+
 
 start().catch((error) => {
   console.error("Server startup failed:", error.message);
