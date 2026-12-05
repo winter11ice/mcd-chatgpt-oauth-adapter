@@ -4,19 +4,46 @@
 const express = require("express");
 const session = require("express-session");
 const PgSession = require("connect-pg-simple")(session);
-const { createMcpHandler, McpServer } =
-  require("@modelcontextprotocol/server");
-const { toNodeHandler } = require("@modelcontextprotocol/node");
+
+const {
+  createMcpHandler,
+  McpServer,
+  OAuthError,
+  OAuthErrorCode
+} = require("@modelcontextprotocol/server");
+
+const { toNodeHandler } =
+  require("@modelcontextprotocol/node");
+
+const {
+  getOAuthProtectedResourceMetadataUrl,
+  mcpAuthMetadataRouter,
+  requireBearerAuth
+} = require("@modelcontextprotocol/express");
+
 const z = require("zod/v4");
+
+const { errors, jwtVerify, createRemoteJWKSet } =
+  require("jose");
 
 const { loadConfig } = require("./config");
 const { listMcdTools } = require("./mcp-client");
-const { callReadOnlyTool, getAllowedTools } = require("./mcp-proxy");
+const {
+  callReadOnlyTool,
+  getAllowedTools
+} = require("./mcp-proxy");
 const { initDatabase, pool } = require("./db");
-const { createLoginRouter, requireAuth } = require("./auth");
+const {
+  createLoginRouter,
+  requireAuth
+} = require("./auth");
 
+const config = loadConfig();
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+const MCP_RESOURCE_URL = new URL(config.auth0Audience);
+const AUTH0_ISSUER = config.auth0Issuer;
 
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
@@ -26,7 +53,9 @@ if (
   !process.env.SESSION_SECRET ||
   process.env.SESSION_SECRET.length < 32
 ) {
-  throw new Error("SESSION_SECRET must be at least 32 characters.");
+  throw new Error(
+    "SESSION_SECRET must be at least 32 characters."
+  );
 }
 
 app.use(session({
@@ -82,7 +111,7 @@ app.get("/healthz", (_req, res) => {
   res.json({
     status: "ok",
     service: "mcd-chatgpt-oauth-adapter",
-    oauth: "not-ready",
+    oauth: "auth0-jwt",
     upstream: "not-tested",
     orderCreation: "blocked"
   });
@@ -90,9 +119,72 @@ app.get("/healthz", (_req, res) => {
 
 app.get("/", (_req, res) => {
   res.send(
-    "McDonald's China MCP adapter setup is in progress."
+    "McDonald's China MCP adapter is running."
   );
 });
+
+/* Auth0 OpenID Connect metadata and signing keys */
+
+let auth0Metadata;
+let auth0Jwks;
+
+async function verifyAccessToken(token) {
+  try {
+    const { payload } = await jwtVerify(
+      token,
+      auth0Jwks,
+      {
+        algorithms: ["RS256"],
+        issuer: AUTH0_ISSUER,
+        audience: config.auth0Audience,
+        requiredClaims: ["exp"],
+        clockTolerance: 30
+      }
+    );
+
+    return {
+      token,
+      clientId: String(
+        payload.client_id ||
+        payload.azp ||
+        payload.sub ||
+        ""
+      ),
+      scopes:
+        typeof payload.scope === "string"
+          ? payload.scope.split(" ").filter(Boolean)
+          : [],
+      expiresAt: payload.exp,
+      resource: MCP_RESOURCE_URL,
+      extra: {
+        sub: payload.sub
+      }
+    };
+  } catch (error) {
+    if (
+      error instanceof errors.JOSEError &&
+      ![
+        "ERR_JWKS_TIMEOUT",
+        "ERR_JWKS_INVALID",
+        "ERR_JOSE_GENERIC"
+      ].includes(error.code)
+    ) {
+      throw new OAuthError(
+        OAuthErrorCode.InvalidToken,
+        "Invalid access token"
+      );
+    }
+
+    console.error(
+      "Auth0 token verification error:",
+      error.message
+    );
+
+    throw error;
+  }
+}
+
+/* Four read-only MCP tools */
 
 function createMcpServer() {
   const server = new McpServer({
@@ -113,7 +205,7 @@ function createMcpServer() {
         type: "text",
         text: JSON.stringify(
           await callReadOnlyTool(
-            loadConfig(),
+            config,
             "campaign-calendar",
             args
           )
@@ -133,7 +225,7 @@ function createMcpServer() {
         type: "text",
         text: JSON.stringify(
           await callReadOnlyTool(
-            loadConfig(),
+            config,
             "list-nutrition-foods",
             {}
           )
@@ -153,7 +245,7 @@ function createMcpServer() {
         type: "text",
         text: JSON.stringify(
           await callReadOnlyTool(
-            loadConfig(),
+            config,
             "now-time-info",
             {}
           )
@@ -166,7 +258,7 @@ function createMcpServer() {
     "query-mall-products",
     {
       description:
-        "唯讀查詢麥當勞商城商品列表，不執行購買或兌換。",
+        "唯讀查詢麥當勞商城商品資料，不執行購買或兌換。",
       inputSchema: z.object({
         catRuleIds: z.string().optional()
       })
@@ -176,7 +268,7 @@ function createMcpServer() {
         type: "text",
         text: JSON.stringify(
           await callReadOnlyTool(
-            loadConfig(),
+            config,
             "query-mall-products",
             args
           )
@@ -188,15 +280,29 @@ function createMcpServer() {
   return server;
 }
 
-const mcpHandler = createMcpHandler(
-  () => createMcpServer()
+/* OAuth protected-resource metadata */
+
+const mcpAuth = requireBearerAuth({
+  verifier: {
+    verifyAccessToken
+  },
+  expectedResource: MCP_RESOURCE_URL,
+  resourceMetadataUrl:
+    getOAuthProtectedResourceMetadataUrl(
+      MCP_RESOURCE_URL
+    )
+});
+
+const mcpHandler = toNodeHandler(
+  createMcpHandler(createMcpServer)
 );
 
-const mcpNodeHandler = toNodeHandler(mcpHandler);
-
-app.all("/mcp", requireAuth, (req, res) => {
-  void mcpNodeHandler(req, res, req.body);
+app.all("/mcp", mcpAuth, (req, res) => {
+  void mcpHandler(req, res, req.body);
 });
+
+/* Owner-only diagnostic page.
+   This does not bypass the public MCP OAuth protection. */
 
 app.get("/admin/test", requireAuth, (_req, res) => {
   res.set("Cache-Control", "no-store");
@@ -222,177 +328,136 @@ button {
   padding: 14px;
   font-size: 16px;
 }
-button:disabled {
-  opacity: 0.5;
-}
 pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: #f3f3f3;
   padding: 14px;
-  border-radius: 6px;
 }
 </style>
 </head>
 <body>
-
 <h2>麥當勞 MCP 唯讀測試</h2>
-
-<button id="test-list" type="button">
-  測試 MCP 工具列表
-</button>
-
-<button id="test-time" type="button">
-  測試 now-time-info
-</button>
-
-<button id="test-nutrition" type="button">
-  測試 list-nutrition-foods
-</button>
-
-<button id="test-campaign" type="button">
-  測試 campaign-calendar
-</button>
-
-<button id="test-products" type="button">
-  測試 query-mall-products
-</button>
-
-<pre id="result">請選擇一項測試</pre>
-
+<button onclick="run('tools/list')">測試工具列表</button>
+<button onclick="run('now-time-info')">測試伺服器時間</button>
+<button onclick="run('list-nutrition-foods')">測試餐品營養</button>
+<button onclick="run('campaign-calendar')">測試活動日曆</button>
+<button onclick="run('query-mall-products')">測試商城資料</button>
+<pre id="result">請選擇測試項目</pre>
 <script>
-const output = document.getElementById("result");
-
-async function runTest(button, requestBody) {
-  button.disabled = true;
+async function run(name) {
+  const output = document.getElementById("result");
   output.textContent = "測試中……";
 
   try {
-    const response = await fetch("/mcp", {
+    const response = await fetch("/admin/test-tool", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "application/json, text/event-stream"
-      },
-      body: JSON.stringify(requestBody)
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name })
     });
 
-    const result = await response.text();
-
+    const text = await response.text();
     output.textContent =
-      "HTTP " + response.status + "\\n\\n" + result;
-
+      "HTTP " + response.status + "\\n\\n" + text;
   } catch (error) {
-    output.textContent =
-      "測試失敗：" + error.message;
-  } finally {
-    button.disabled = false;
+    output.textContent = error.message;
   }
 }
-
-document
-  .getElementById("test-list")
-  .addEventListener("click", function () {
-    runTest(this, {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/list"
-    });
-  });
-
-document
-  .getElementById("test-time")
-  .addEventListener("click", function () {
-    runTest(this, {
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/call",
-      params: {
-        name: "now-time-info",
-        arguments: {}
-      }
-    });
-  });
-
-document
-  .getElementById("test-nutrition")
-  .addEventListener("click", function () {
-    runTest(this, {
-      jsonrpc: "2.0",
-      id: 3,
-      method: "tools/call",
-      params: {
-        name: "list-nutrition-foods",
-        arguments: {}
-      }
-    });
-  });
-
-document
-  .getElementById("test-campaign")
-  .addEventListener("click", function () {
-    runTest(this, {
-      jsonrpc: "2.0",
-      id: 4,
-      method: "tools/call",
-      params: {
-        name: "campaign-calendar",
-        arguments: {}
-      }
-    });
-  });
-
-document
-  .getElementById("test-products")
-  .addEventListener("click", function () {
-    runTest(this, {
-      jsonrpc: "2.0",
-      id: 5,
-      method: "tools/call",
-      params: {
-        name: "query-mall-products",
-        arguments: {}
-      }
-    });
-  });
 </script>
-
 </body>
 </html>`);
 });
 
 app.post(
-  "/admin/mcp-tools",
+  "/admin/test-tool",
   requireAuth,
-  async (_req, res) => {
+  async (req, res) => {
     res.set("Cache-Control", "no-store");
 
     try {
-      const allowed = new Set(getAllowedTools());
+      const name = req.body && req.body.name;
 
-      const tools = (await listMcdTools(loadConfig()))
-        .filter(tool => allowed.has(tool.name));
+      if (name === "tools/list") {
+        const allowed = new Set(getAllowedTools());
+        const tools = (await listMcdTools(config))
+          .filter(tool => allowed.has(tool.name));
 
-      res.json({
-        status: "ok",
-        toolCount: tools.length,
-        tools
-      });
+        return res.json({
+          status: "ok",
+          toolCount: tools.length,
+          tools
+        });
+      }
+
+      if (!getAllowedTools().includes(name)) {
+        return res.status(403).json({
+          error: "Tool is not allowed."
+        });
+      }
+
+      const result = await callReadOnlyTool(
+        config,
+        name,
+        {}
+      );
+
+      return res.json(result);
     } catch (error) {
       console.error(
-        "MCP test failed:",
+        "Admin MCP test failed:",
         error.message
       );
 
-      res.status(502).json({
-        error:
-          "MCP connection failed. Check Render Logs."
+      return res.status(502).json({
+        error: "MCP test failed. Check Render Logs."
       });
     }
   }
 );
 
+/* Start only after Auth0 metadata has been validated */
+
 async function start() {
+  const metadataUrl =
+    AUTH0_ISSUER + ".well-known/openid-configuration";
+
+  const metadataResponse = await fetch(metadataUrl);
+
+  if (!metadataResponse.ok) {
+    throw new Error(
+      "Could not load Auth0 OpenID configuration."
+    );
+  }
+
+  auth0Metadata = await metadataResponse.json();
+
+  if (
+    auth0Metadata.issuer !== AUTH0_ISSUER ||
+    typeof auth0Metadata.authorization_endpoint !== "string" ||
+    typeof auth0Metadata.token_endpoint !== "string" ||
+    typeof auth0Metadata.jwks_uri !== "string" ||
+    !Array.isArray(
+      auth0Metadata.code_challenge_methods_supported
+    ) ||
+    !auth0Metadata.code_challenge_methods_supported.includes("S256")
+  ) {
+    throw new Error(
+      "Auth0 metadata is missing required OAuth/PKCE fields."
+    );
+  }
+
+  auth0Jwks = createRemoteJWKSet(
+    new URL(auth0Metadata.jwks_uri)
+  );
+
+  app.use(
+    mcpAuthMetadataRouter({
+      oauthMetadata: auth0Metadata,
+      resourceServerUrl: MCP_RESOURCE_URL,
+      scopesSupported: []
+    })
+  );
+
   await initDatabase();
 
   console.log(
