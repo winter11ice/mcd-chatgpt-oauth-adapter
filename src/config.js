@@ -1,3 +1,4 @@
+
 "use strict";
 
 function required(name) {
@@ -18,14 +19,40 @@ function loadConfig() {
     throw new Error("PUBLIC_BASE_URL must use HTTPS");
   }
 
-  if (parsedUrl.pathname !== "/" || parsedUrl.search || parsedUrl.hash) {
-    throw new Error("PUBLIC_BASE_URL must be an origin without a path");
+  if (
+    parsedUrl.pathname !== "/" ||
+    parsedUrl.search ||
+    parsedUrl.hash
+  ) {
+    throw new Error(
+      "PUBLIC_BASE_URL must be an origin without a path"
+    );
+  }
+
+  const auth0Issuer = required("AUTH0_ISSUER")
+    .replace(/\/+$/, "") + "/";
+
+  const auth0Audience = required("AUTH0_AUDIENCE");
+  const audienceUrl = new URL(auth0Audience);
+
+  if (
+    audienceUrl.protocol !== "https:" ||
+    audienceUrl.pathname !== "/mcp" ||
+    audienceUrl.search ||
+    audienceUrl.hash
+  ) {
+    throw new Error(
+      "AUTH0_AUDIENCE must be the HTTPS MCP resource URL ending in /mcp"
+    );
   }
 
   return Object.freeze({
     port: Number(process.env.PORT || 3000),
     publicBaseUrl: parsedUrl.origin,
-    mcdMcpUrl: process.env.MCD_MCP_URL || "https://mcp.mcd.cn",
+    auth0Issuer,
+    auth0Audience,
+    mcdMcpUrl:
+      process.env.MCD_MCP_URL || "https://mcp.mcd.cn",
     mcdMcpToken: required("MCD_MCP_TOKEN"),
     ownerPassword: required("ADAPTER_OWNER_PASSWORD"),
     allowOrderCreation:
